@@ -38,6 +38,7 @@ label.chk input{width:22px;min-height:22px;margin:0}
 .row>*{flex:1 1 auto}
 .box{background:var(--card);border:1.5px solid var(--line);border-radius:18px;padding:18px;margin:14px 0}
 .note{font-size:13px;color:var(--mute)}
+.netbar{background:#fff3cd;color:#5a4300;font-size:13px;padding:8px 14px;text-align:center}
 .mute{color:var(--mute)}
 .hero{background:var(--band);color:#fff;padding:28px 0 22px}
 .hero h1{font-size:46px;color:#fff}
@@ -283,6 +284,178 @@ function makeLocalStore(){
   };
 }
 
+/* ---------- net store: several phones via public relay (used outside Claude) ---------- */
+const NET_BROKERS = window.NET_BROKERS || ['wss://broker.emqx.io:8084/mqtt','wss://broker.hivemq.com:8884/mqtt'];
+function b64e(u8){let s='';for(let i=0;i<u8.length;i+=0x8000)s+=String.fromCharCode.apply(null,u8.subarray(i,i+0x8000));return btoa(s)}
+function b64d(s){const b=atob(s),u=new Uint8Array(b.length);for(let i=0;i<b.length;i++)u[i]=b.charCodeAt(i);return u}
+function makeNetStore(myId){
+  const HKEY='nethost';
+  const enc=new TextEncoder(), dec=new TextDecoder();
+  const hosted=ls.get(HKEY,{});          // code -> {v, data:{path:doc}, acks:{id:res}, ackOrder:[]}
+  const mirror={};                       // code -> {v, data, at, got}
+  const pend={};                         // code -> [{op, res, rej, done}]
+  const rooms={};                        // code -> {key, st, op, ready, waiters:[]}
+  const subs=new Set();
+  const conns=[];
+  let queued=false, saveT=null, ready=null;
+  const merge=(a,b)=>{const o=Object.assign({},a);for(const k in b){const v=b[k];o[k]=(v&&typeof v==='object'&&!Array.isArray(v)&&o[k]&&typeof o[k]==='object'&&!Array.isArray(o[k]))?merge(o[k],v):v}return o};
+  const codeOf=p=>{const m=/^rooms\/([A-Z0-9]{4,8})(\/|$)/.exec(p);return m?m[1]:null};
+  const colOf=p=>p.split('/').slice(0,-1).join('/');
+  const emit=()=>{if(queued)return;queued=true;setTimeout(()=>{queued=false;subs.forEach(f=>{try{f()}catch(e){console.error(e)}})},0)};
+  const save=()=>{clearTimeout(saveT);saveT=setTimeout(()=>ls.set(HKEY,hosted),300)};
+  const isHostOf=c=>!!hosted[c];
+  function view(c){
+    if(hosted[c])return hosted[c].data;
+    const m=mirror[c]; if(!m)return null;
+    if(!(pend[c]&&pend[c].length))return m.data;
+    let d=Object.assign({},m.data);
+    pend[c].forEach(x=>{d=applyTo(d,x.op).data});
+    return d;
+  }
+  function allData(){const o={};for(const c in hosted)Object.assign(o,hosted[c].data);for(const c in mirror)if(!hosted[c])Object.assign(o,view(c)||{});return o}
+  function applyTo(data,op){
+    const d=Object.assign({},data); let res=true;
+    if(op.k==='set')d[op.p]=clone(op.d);
+    else if(op.k==='update'){if(!d[op.p])return {data,err:'invalid_argument'};d[op.p]=merge(d[op.p],clone(op.d))}
+    else if(op.k==='del')delete d[op.p];
+    else if(op.k==='claim'){const x=d[op.p];if(x&&x.uid&&x.uid!==op.d)res=false;else d[op.p]={uid:op.d}}
+    return {data:d,res};
+  }
+  async function keysFor(c){
+    const base=await crypto.subtle.importKey('raw',enc.encode('imsolo:'+c),'PBKDF2',false,['deriveBits']);
+    const bits=new Uint8Array(await crypto.subtle.deriveBits({name:'PBKDF2',salt:enc.encode('imsolo-net-v1'),iterations:60000,hash:'SHA-256'},base,512));
+    const key=await crypto.subtle.importKey('raw',bits.slice(0,32),'AES-GCM',false,['encrypt','decrypt']);
+    const t=Array.from(bits.slice(32,48)).map(b=>b.toString(16).padStart(2,'0')).join('');
+    return {key,st:'imsolo1/'+t+'/s',op:'imsolo1/'+t+'/o'};
+  }
+  async function seal(r,obj){const iv=crypto.getRandomValues(new Uint8Array(12));const ct=new Uint8Array(await crypto.subtle.encrypt({name:'AES-GCM',iv},r.key,enc.encode(JSON.stringify(obj))));const all=new Uint8Array(12+ct.length);all.set(iv);all.set(ct,12);return b64e(all)}
+  async function open(r,s){try{const u=b64d(s);const pt=await crypto.subtle.decrypt({name:'AES-GCM',iv:u.subarray(0,12)},r.key,u.subarray(12));return JSON.parse(dec.decode(pt))}catch(e){return null}}
+  function start(){
+    if(ready)return ready;
+    ready=new Promise((res,rej)=>{
+      if(!window.mqtt){rej(new Error('no mqtt'));return}
+      let settled=false;
+      NET_BROKERS.forEach((url,i)=>{
+        let cl; try{cl=window.mqtt.connect(url,{clientId:'ims_'+Math.random().toString(36).slice(2,12),clean:true,reconnectPeriod:3000,connectTimeout:8000,keepalive:30,timerVariant:window.NET_TIMER||'auto'})}catch(e){return}
+        const cn={cl,url,up:false}; conns.push(cn);
+        cl.on('connect',()=>{cn.up=true;Object.values(rooms).forEach(r=>{if(r.topics)cl.subscribe(r.topics)});Object.keys(hosted).forEach(c=>pushState(c));Object.keys(pend).forEach(c=>resend(c));if(!settled){settled=true;res()}});
+        cl.on('close',()=>{cn.up=false});
+        cl.on('error',e=>console.warn('relay',url,e&&e.message));
+        cl.on('message',(t,p)=>onMsg(t,p));
+      });
+      setTimeout(()=>{if(!settled){settled=true;res()}},9000);
+    });
+    return ready;
+  }
+  function pub(t,s,retain){conns.forEach(cn=>{if(cn.up)try{cn.cl.publish(t,s,{qos:0,retain:!!retain})}catch(e){}})}
+  const byTopic={};
+  async function ensure(c){
+    if(rooms[c])return rooms[c].ready;
+    const r=rooms[c]={};
+    r.ready=(async()=>{
+      Object.assign(r,await keysFor(c)); r.code=c;
+      byTopic[r.st]={r,kind:'s'}; byTopic[r.op]={r,kind:'o'};
+      await start();
+      r.topics=hosted[c]?[r.op]:[r.st];
+      conns.forEach(cn=>{if(cn.up)cn.cl.subscribe(r.topics)});
+      if(hosted[c])pushState(c);
+      return r;
+    })();
+    return r.ready;
+  }
+  async function onMsg(t,p){
+    const h=byTopic[t]; if(!h)return;
+    const s=typeof p==='string'?p:dec.decode(p);
+    const c=h.r.code;
+    if(h.kind==='s'){
+      if(hosted[c])return;
+      if(!s){mirror[c]={v:0,data:{},at:Date.now(),got:true,gone:true};emit();return}
+      const o=await open(h.r,s); if(!o||!o.data)return;
+      const m=mirror[c];
+      if(m&&m.got&&!m.gone&&o.v<=m.v){m.at=Date.now();return}
+      mirror[c]={v:o.v,data:o.data,at:Date.now(),got:true,host:o.host,hat:o.at};
+      if(pend[c]){pend[c]=pend[c].filter(x=>{const a=o.acks&&o.acks[x.op.id];if(a===undefined)return true;settle(x,a);return false})}
+      emit();
+    }else{
+      const hs=hosted[c]; if(!hs)return;
+      const op=await open(h.r,s); if(!op||!op.id)return;
+      if(hs.acks[op.id]!==undefined){schedPush(c);return}
+      const out=applyTo(hs.data,op);
+      hs.data=out.data; hs.acks[op.id]=out.err?{err:out.err}:out.res; hs.ackOrder.push(op.id);
+      while(hs.ackOrder.length>400)delete hs.acks[hs.ackOrder.shift()];
+      hs.v++; save(); emit(); schedPush(c);
+    }
+  }
+  function settle(x,a){if(x.done)return;x.done=true;if(a&&a.err)x.rej({code:a.err});else x.res(x.op.k==='claim'?a===true:undefined)}
+  const pushT={};
+  function schedPush(c){clearTimeout(pushT[c]);pushT[c]=setTimeout(()=>pushState(c),120)}
+  async function pushState(c){
+    const hs=hosted[c]; if(!hs)return; const r=rooms[c]; if(!r||!r.key)return;
+    if(hs.gone){pub(r.st,'',true);return}
+    pub(r.st,await seal(r,{v:hs.v,data:hs.data,acks:hs.acks,host:myId,at:Date.now()}),true);
+  }
+  async function resend(c){const r=rooms[c];if(!r||!r.key||!pend[c])return;for(const x of pend[c])pub(r.op,await seal(r,x.op),false)}
+  setInterval(()=>{Object.keys(hosted).forEach(c=>{if(rooms[c])pushState(c)});Object.keys(pend).forEach(c=>{if(pend[c].length)resend(c)})},20000);
+  setInterval(()=>{Object.keys(pend).forEach(c=>{if(pend[c].some(x=>Date.now()-x.t>2500))resend(c)})},3000);
+  async function write(k,p,d){
+    const c=codeOf(p);
+    if(!c){const all=ls.get('netpriv',{});if(k==='del')delete all[p];else all[p]=k==='update'?merge(all[p]||{},d):clone(d);ls.set('netpriv',all);return k==='claim'?true:undefined}
+    if(!hosted[c]&&!mirror[c]&&k==='set'&&p==='rooms/'+c&&d&&d.hostId===myId){hosted[c]={v:1,data:{},acks:{},ackOrder:[]}}
+    if(hosted[c]){
+      const hs=hosted[c]; const out=applyTo(hs.data,{k,p,d});
+      if(out.err)throw {code:out.err};
+      hs.data=out.data; hs.v++;
+      if(p==='rooms/'+c&&k==='del'){hs.gone=true;await ensure(c);await pushState(c);delete hosted[c];ls.set(HKEY,hosted);emit();return}
+      save(); emit(); ensure(c).then(()=>schedPush(c)); return k==='claim'?out.res:undefined;
+    }
+    const r=await ensure(c);
+    const op={id:myId.slice(0,8)+'-'+Date.now().toString(36)+Math.random().toString(36).slice(2,7),k,p,d:k==='claim'||d===undefined?(d===undefined?null:d):clone(d),from:myId};
+    return new Promise(async(res,rej)=>{
+      const x={op,res,rej,t:Date.now(),done:false};
+      (pend[c]=pend[c]||[]).push(x); emit();
+      pub(r.op,await seal(r,op),false);
+      if(k!=='claim')setTimeout(()=>{if(!x.done){x.done=true;res()}},4000);
+      else setTimeout(()=>{if(!x.done){x.done=true;pend[c]=pend[c].filter(y=>y!==x);emit();rej({code:'unavailable'})}},12000);
+    });
+  }
+  async function waitRoom(c,ms){
+    await ensure(c);
+    const t0=Date.now();
+    while(!hosted[c]&&!(mirror[c]&&mirror[c].got)&&Date.now()-t0<ms)await new Promise(r=>setTimeout(r,150));
+  }
+  const listC=(data,col)=>Object.keys(data||{}).filter(k=>colOf(k)===col).map(k=>Object.assign({id:k.split('/').pop()},clone(data[k])));
+  return {
+    kind:'net',
+    start,
+    status(c){if(hosted[c])return {host:true};const m=mirror[c];return {host:false,got:!!(m&&m.got),hostAge:m&&m.hat?Date.now()-m.hat:null,pending:(pend[c]||[]).length}},
+    get: async p=>{const c=codeOf(p);if(!c){const all=ls.get('netpriv',{});return all[p]?clone(all[p]):null}await waitRoom(c,7000);const d=view(c);return d&&d[p]?clone(d[p]):null},
+    set:(p,d)=>write('set',p,d),
+    update:(p,d)=>write('update',p,d),
+    del:p=>write('del',p),
+    claim:(p,uid)=>write('claim',p,uid),
+    list: async col=>{const c=codeOf(col+'/x');if(c)await waitRoom(c,7000);return listC(c?view(c):null,col)},
+    query: async (col,f,v)=>{if(col==='rooms'&&f==='hostId'&&v===myId)return Object.keys(hosted).map(c=>hosted[c].data['rooms/'+c]).filter(Boolean).map(r=>Object.assign({id:r.code},clone(r)));return []},
+    subDoc:(p,cb,er)=>{
+      const c=codeOf(p);
+      const f=()=>{const d=c?view(c):null;const got=!!(c&&(hosted[c]||(mirror[c]&&mirror[c].got)));cb(d&&d[p]?clone(d[p]):null,{fromCache:!got})};
+      subs.add(f); setTimeout(f,0);
+      if(c){ensure(c).catch(e=>er&&er(e));setTimeout(()=>{if(!hosted[c]&&!(mirror[c]&&mirror[c].got)){mirror[c]={v:0,data:{},at:Date.now(),got:true,gone:true};emit()}},9000)}
+      return()=>subs.delete(f);
+    },
+    subCol:(col,cb,er)=>{
+      const c=codeOf(col+'/x');
+      const f=()=>cb(listC(c?view(c):null,col),{fromCache:false});
+      subs.add(f); setTimeout(f,0); if(c)ensure(c).catch(e=>er&&er(e));
+      return()=>subs.delete(f);
+    }
+  };
+}
+function netId(){let id=ls.get('netid',null);if(!id){const a=new Uint8Array(12);crypto.getRandomValues(a);id='n'+Array.from(a).map(b=>b.toString(36).padStart(2,'0')).join('').slice(0,20);ls.set('netid',id)}return id}
+function loadScript(src){return new Promise((res,rej)=>{const s=document.createElement('script');s.src=src;s.onload=res;s.onerror=rej;document.head.appendChild(s)})}
+let wakeL=null;
+async function keepAwake(){try{if(navigator.wakeLock&&!wakeL&&document.visibilityState==='visible'){wakeL=await navigator.wakeLock.request('screen');wakeL.addEventListener('release',()=>{wakeL=null})}}catch(e){}}
+document.addEventListener('visibilitychange',()=>{if(document.visibilityState==='visible'&&S.db&&S.db.kind==='net'&&S.view==='room'&&isHost())keepAwake()});
+
 /* ---------- helpers ---------- */
 const players = ()=>Object.values(S.players).filter(p=>p.seat&&SEAT[p.seat]).sort((a,b)=>SEATS.indexOf(SEAT[a.seat])-SEATS.indexOf(SEAT[b.seat]));
 const me = ()=>S.players[S.me];
@@ -310,14 +483,15 @@ function fmtScore(kind,v){
   return (v/1000).toFixed(1)+'초';
 }
 function cardSnippet(c){c=c||{};return [c.age&&c.age+'세',c.job,c.area].filter(Boolean).map(esc).join(' · ')}
-function roomLink(){return APP_URL?APP_URL+'#r-'+S.code:''}
+function roomLink(){const base=S.db&&S.db.kind==='net'?location.origin+location.pathname:APP_URL;return base?base+'#r-'+S.code:''}
 
 let toastT;
 function toast(m){const t=$('#toast');t.textContent=m;t.classList.add('on');clearTimeout(toastT);toastT=setTimeout(()=>t.classList.remove('on'),2600)}
 function fail(e){
   console.error(e);
   const c=e&&e.code;
-  if(c==='invalid_argument'&&S.mode==='db')toast('저장하지 못했어요. 방장이 이 페이지에 편집자로 초대했는지 확인해 주세요.');
+  if(c==='invalid_argument'&&S.mode==='db'&&S.db&&S.db.kind==='db')toast('저장하지 못했어요. 방장이 이 페이지에 편집자로 초대했는지 확인해 주세요.');
+  else if(c==='unavailable')toast('진행자 폰과 연결되지 않았어요. 진행자 폰에서 이 페이지가 열려 있는지 확인해 주세요.');
   else if(c==='quota_exceeded')toast('저장 공간이 가득 찼어요. 지난 방을 지워 주세요.');
   else if(c==='resource_exhausted')toast('요청이 많아요. 잠시 뒤 다시 눌러 주세요.');
   else toast('잠시 뒤 다시 시도해 주세요.');
@@ -345,10 +519,10 @@ document.addEventListener('focusout',()=>setTimeout(()=>{if(S.dirty&&!typing())r
 function vHome(){
   const st=S.dbState;
   const line = st==='ok'
-    ? (S.canWrite===false?'<p class="note">이 계정은 아직 기록 권한이 없어요. 방을 만든 분에게 이 페이지의 편집자로 초대해 달라고 하세요.</p>':'')
+    ? (S.db&&S.db.kind==='net'?'<p class="note">진행자 폰은 모임 내내 이 페이지를 열어 두세요. 참가자들의 선택이 진행자 폰을 거쳐 모여요.</p>':S.canWrite===false?'<p class="note">이 계정은 아직 기록 권한이 없어요. 방을 만든 분에게 이 페이지의 편집자로 초대해 달라고 하세요.</p>':'')
     : st==='wait'?'<p class="note">연결하는 중이에요…</p>'
     : st==='slow'?'<p class="note">아직 연결되지 않았어요. 잠시 뒤 페이지를 다시 열어 보세요.</p>'
-    : '<p class="note">여러 폰 모드는 claude.ai에서 로그인한 상태로 이 페이지를 열어야 쓸 수 있어요.</p>';
+    : '<p class="note">여러 폰 모드를 불러오지 못했어요. 인터넷 연결을 확인하고 페이지를 다시 열어 주세요.</p>';
   const off = st==='ok'?'':' disabled';
   const lastDb=ls.get('last_db',null), lastL=ls.get('last_local',null);
   const mine=S.myRooms.slice(0,5).map(r=>`<li><button class="soft" data-act="resume" data-mode="db" data-code="${esc(r.code)}">${esc(r.title||'모임')} · ${esc(r.code)}</button></li>`).join('');
@@ -451,12 +625,12 @@ function vRoom(){
   <div class="prog" aria-hidden="true">${r.stages.map((s,i)=>`<i class="${i<r.idx?'d':i===r.idx?'c':''}"></i>`).join('')}</div>
 </div></header>`;
   const actor = S.mode==='local'?`<div class="actor"><div class="wrap"><span>지금 폰 주인</span><select id="actor" aria-label="지금 폰 주인"><option value="L-host"${S.actor==='L-host'?' selected':''}>진행자</option>${players().map(p=>`<option value="${esc(p.uid)}"${S.actor===p.uid?' selected':''}>${esc(p.nick)}</option>`).join('')}</select></div></div>`:'';
-  if(S.mode==='db'&&!me()&&!S.skip[S.code]) return head+`<main class="wrap">${vSeat()}</main>`;
+  if(S.mode==='db'&&!me()&&!S.skip[S.code]) return head+netBar()+`<main class="wrap">${vSeat()}</main>`;
   const tabs=[['stage','진행'],['people','참가자'],['results','결과'],['me','내 카드']];
   if(isHost())tabs.push(['host','진행자']);
   if(!tabs.some(t=>t[0]===S.tab))S.tab='stage';
   const body = S.tab==='people'?pPeople():S.tab==='results'?pResults():S.tab==='me'?pMe():S.tab==='host'?pHost():pStage();
-  return head+actor+`<nav class="tabs">${tabs.map(([k,l])=>`<button data-act="tab" data-t="${k}" aria-current="${S.tab===k}">${l}</button>`).join('')}</nav><main class="wrap">${body}</main>`;
+  return head+actor+netBar()+`<nav class="tabs">${tabs.map(([k,l])=>`<button data-act="tab" data-t="${k}" aria-current="${S.tab===k}">${l}</button>`).join('')}</nav><main class="wrap">${body}</main>`;
 }
 
 function seatGrid(act){
@@ -721,6 +895,19 @@ function clockText(){
   const left=r.endsAt-Date.now();
   return left>0?fmt(left):'시간 종료';
 }
+function netMsg(){
+  if(!(S.db&&S.db.kind==='net'&&S.mode==='db'&&S.view==='room'&&S.code))return '';
+  const st=S.db.status(S.code);
+  if(st.host)return '';
+  if(st.pending&&st.hostAge!=null&&st.hostAge>45000)return '진행자 폰과 연결이 끊겼어요. 진행자 폰에서 이 페이지가 열려 있는지 확인해 주세요. 고른 내용은 연결되면 전달돼요.';
+  if(st.hostAge!=null&&st.hostAge>90000)return '진행자 폰 소식이 한동안 없어요. 진행자 폰에서 이 페이지가 열려 있는지 확인해 주세요.';
+  return '';
+}
+function netBar(){const m=netMsg();return `<div id="netbar" class="netbar"${m?'':' hidden'}>${esc(m)}</div>`}
+function tickNet(){
+  const b=$('#netbar'); if(b){const m=netMsg();if(b.textContent!==m)b.textContent=m;b.hidden=!m}
+  if(S.db&&S.db.kind==='net'&&S.view==='room'&&S.room&&isHost())keepAwake();
+}
 function tickClock(){
   const t=clockText();
   const c=$('#clock'); if(c&&c.textContent!==t)c.textContent=t;
@@ -735,6 +922,7 @@ setInterval(()=>{
   }
   autoEventTick();
   if(evTick)drawEvent();
+  tickNet();
 },500);
 
 /* ---------- surprise event ---------- */
@@ -960,7 +1148,7 @@ function syncReveals(){
     S.store.set(path('reveals',k),{from:S.me,to:x.to,contact:c}).catch(fail).finally(()=>S.pend.delete(k));
   });
 }
-function genCode(){const a='ABCDEFGHJKLMNPQRSTUVWXYZ23456789';let s='';for(let i=0;i<4;i++)s+=a[Math.floor(Math.random()*a.length)];return s}
+function genCode(){const a='ABCDEFGHJKLMNPQRSTUVWXYZ23456789';let s='';const n=S.db&&S.db.kind==='net'?6:4;for(let i=0;i<n;i++)s+=a[Math.floor(Math.random()*a.length)];return s}
 function privPath(n){return S.rawId&&/^[A-Za-z0-9_\-.~:@+]+$/.test(S.rawId)?`data/users/${S.rawId}/${n}`:null}
 async function savePrivate(){
   if(S.mode!=='db'||!S.db)return;
@@ -977,7 +1165,7 @@ const ACT = {
   join(){setMode('db');S.view='join';render(true);setTimeout(()=>{const i=$('#jcode');i&&i.focus()},50)},
   async joingo(){
     const c=($('#jcode').value||'').trim().toUpperCase();
-    if(!/^[A-Z0-9]{4}$/.test(c)){toast('방 코드 4자리를 넣어 주세요.');return}
+    if(!/^[A-Z0-9]{4,6}$/.test(c)){toast('방 코드를 정확히 넣어 주세요.');return}
     setMode('db'); enterRoom(c);
   },
   resume(d){
@@ -1002,7 +1190,7 @@ const ACT = {
     const d=readDraft(); btn.disabled=true;
     try{
       let code=genCode();
-      for(let i=0;i<5&&await S.store.get('rooms/'+code);i++)code=genCode();
+      for(let i=0;i<5&&S.store.kind!=='net'&&await S.store.get('rooms/'+code);i++)code=genCode();
       const now=Date.now();
       if(S.mode==='local'){S.actor='L-host';S.me='L-host'}
       await S.store.set('rooms/'+code,{code,title:d.title||'오늘의 모임',hostId:S.mode==='db'?S.uidDb:'L-host',mode:S.mode,createdAt:now,deleteAfter:now+7*DAY,resultMode:d.resultMode,auto:d.auto,autoEvent:d.autoEvent,missions:Object.assign({},MISSIONS),event:null,evHist:[],evDone:{},stages:d.stages,status:'lobby',idx:-1,endsAt:0,remain:0,revealed:{},game:null,superWinners:[]});
@@ -1120,7 +1308,7 @@ document.addEventListener('keydown',e=>{if(e.key==='Enter'&&e.target.id==='jcode
 
 /* ---------- boot ---------- */
 async function initDb(){
-  if(!window.claude||!window.claude.use){S.dbState='none';render();return}
+  if(!window.claude||!window.claude.use){initNet();return}
   const t=setTimeout(()=>{if(S.dbState==='wait'){S.dbState='slow';render()}},10000);
   try{
     const [db,user]=await Promise.all([window.claude.use('db'),window.claude.use('user')]);
@@ -1136,6 +1324,19 @@ async function initDb(){
     if(S.pendingCode){const c=S.pendingCode;S.pendingCode=null;setMode('db');enterRoom(c);return}
     render();
   }catch(e){clearTimeout(t);console.error(e);S.dbState='none';render()}
+}
+async function initNet(){
+  try{
+    if(!window.mqtt)await loadScript('mqtt.min.js');
+    if(!window.mqtt||!window.crypto||!crypto.subtle)throw new Error('net unavailable');
+    const id=netId();
+    S.db=makeNetStore(id); S.user=null; S.rawId=null; S.uidDb=id; S.canWrite=null; S.dbState='ok';
+    if(S.mode==='db'||!S.mode)S.me=S.mode==='db'?S.uidDb:S.me;
+    S.db.start().catch(()=>{});
+    loadMyRooms().then(()=>S.myRooms.forEach(r=>{if(Date.now()-(r.createdAt||0)<2*DAY)S.db.get('rooms/'+r.code).catch(()=>{})}));
+    if(S.pendingCode){const c=S.pendingCode;S.pendingCode=null;setMode('db');enterRoom(c);return}
+    render();
+  }catch(e){console.warn(e);S.dbState='none';render()}
 }
 async function loadPrivate(){
   try{
@@ -1157,7 +1358,7 @@ async function loadMyRooms(){
 function boot(d){
   d=d||{};
   S.local=makeLocalStore();
-  const m=/^#r-([A-Za-z0-9]{4})$/.exec(location.hash||'');
+  const m=/^#r-([A-Za-z0-9]{4,6})$/.exec(location.hash||'');
   if(m)S.pendingCode=m[1].toUpperCase();
   else if(d.mode==='db'&&d.code)S.pendingCode=d.code;
   if(d.actor)S.actor=d.actor;
