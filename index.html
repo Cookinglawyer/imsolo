@@ -197,6 +197,9 @@ button.npick:disabled{opacity:.6}
 <script>
 {
 const APP_URL = 'https://claude.ai/artifact/PSZKo3jY4aLGDf5qf72nh6';
+const WEB_URL = 'https://cookinglawyer.github.io/imsolo/';
+const inClaude = ()=>!!(S.db&&S.db.kind!=='net'&&window.claude);
+function claudeWarn(){return inClaude()?`<p class="warn">이 Claude 페이지에서 만든 방은 참가자도 Claude에 로그인해야 들어올 수 있어요. 로그인 없이 누구나 들어오게 하려면 웹 주소 <a href="${WEB_URL}" target="_blank" rel="noopener">${WEB_URL.replace('https://','')}</a> 에서 방을 만드세요.</p>`:''}
 const MEN = ['광수','영수','영식','영철','상철','영호','경수'];
 const WOMEN = ['영자','순자','현숙','영숙','옥순','경희'];
 const SEATS = [...MEN.map((n,i)=>({id:'m'+(i+1),nick:n,g:'M'})),...WOMEN.map((n,i)=>({id:'f'+(i+1),nick:n,g:'F'}))];
@@ -522,7 +525,7 @@ function fmtScore(kind,v){
   return (v/1000).toFixed(1)+'초';
 }
 function cardSnippet(c){c=c||{};return [c.age&&c.age+'세',c.job,c.area].filter(Boolean).map(esc).join(' · ')}
-function roomLink(){if(S.db&&S.db.kind==='net')return location.origin+location.pathname+'?r='+S.code;return APP_URL?APP_URL+'#r-'+S.code:''}
+function roomLink(){if(S.db&&S.db.kind==='net')return location.origin+location.pathname+'?r='+S.code;return inClaude()&&APP_URL?APP_URL+'#r-'+S.code:''}
 
 let toastT;
 function toast(m){const t=$('#toast');t.textContent=m;t.classList.add('on');clearTimeout(toastT);toastT=setTimeout(()=>t.classList.remove('on'),2600)}
@@ -572,6 +575,7 @@ function vHome(){
 </div></header>
 <main class="wrap">
   <section class="box">
+    ${claudeWarn()}
     <button class="big" data-act="begin" data-mode="db"${off}>모임 시작</button>
     <button class="big ghost" data-act="join"${off}>방 코드로 입장</button>
     ${line}
@@ -750,7 +754,7 @@ function pLobby(){
     <h2>입장을 기다리는 중</h2>
     ${S.mode==='db'?`<div class="bigcode">${esc(S.code)}</div><div id="qr" class="qr"></div>
     <p>참가자는 이 페이지를 열고 <b>방 코드로 입장</b>에 코드를 넣거나 QR을 찍어요.</p>
-    ${link?`<button class="ghost" data-act="copylink">입장 링크 복사</button>`:''}${isHost()?relayLine():''}`:'<p>한 폰 모드예요. 아래에서 참가자 자리를 추가한 뒤, 위의 <b>지금 폰 주인</b>을 바꿔 가며 각자 고르면 돼요.</p>'}
+    ${link?`<button class="ghost" data-act="copylink">입장 링크 복사</button>`:''}${isHost()?relayLine()+claudeWarn():''}`:'<p>한 폰 모드예요. 아래에서 참가자 자리를 추가한 뒤, 위의 <b>지금 폰 주인</b>을 바꿔 가며 각자 고르면 돼요.</p>'}
     <p><b>${ps.length}명 입장</b> · 남 ${m}/${seatList().filter(x=>x.g==='M').length} · 여 ${f}/${seatList().filter(x=>x.g==='F').length}</p>
   </section>
   ${S.mode==='local'&&S.actor==='L-host'?`<section class="box"><h2>참가자 자리 추가</h2>${seatGrid('addlocal')}</section>`:`<section class="box"><h2>입장 현황</h2><p>${ps.map(p=>tag(p.uid)).join(' ')||'아직 없어요'}</p></section>`}
