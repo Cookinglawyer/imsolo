@@ -38,6 +38,7 @@ label.chk input{width:22px;min-height:22px;margin:0}
 .row>*{flex:1 1 auto}
 .box{background:var(--card);border:1.5px solid var(--line);border-radius:18px;padding:18px;margin:14px 0}
 .note{font-size:13px;color:var(--mute)}
+.warn{font-size:14px;background:#fff3cd;color:#5a4300;border-radius:10px;padding:10px 12px}
 .netbar{background:#fff3cd;color:#5a4300;font-size:13px;padding:8px 14px;text-align:center}
 .mute{color:var(--mute)}
 .hero{background:var(--band);color:#fff;padding:28px 0 22px}
@@ -285,7 +286,7 @@ function makeLocalStore(){
 }
 
 /* ---------- net store: several phones via public relay (used outside Claude) ---------- */
-const NET_BROKERS = window.NET_BROKERS || ['wss://broker.emqx.io:8084/mqtt','wss://broker.hivemq.com:8884/mqtt'];
+const NET_BROKERS = window.NET_BROKERS || ['wss://broker.emqx.io:8084/mqtt','wss://broker.hivemq.com:8884/mqtt','wss://public:public@public.cloud.shiftr.io'];
 function b64e(u8){let s='';for(let i=0;i<u8.length;i+=0x8000)s+=String.fromCharCode.apply(null,u8.subarray(i,i+0x8000));return btoa(s)}
 function b64d(s){const b=atob(s),u=new Uint8Array(b.length);for(let i=0;i<b.length;i++)u[i]=b.charCodeAt(i);return u}
 function makeNetStore(myId){
@@ -332,14 +333,15 @@ function makeNetStore(myId){
   async function open(r,s){try{const u=b64d(s);const pt=await crypto.subtle.decrypt({name:'AES-GCM',iv:u.subarray(0,12)},r.key,u.subarray(12));return JSON.parse(dec.decode(pt))}catch(e){return null}}
   function start(){
     if(ready)return ready;
+    startAt=Date.now();
     ready=new Promise((res,rej)=>{
       if(!window.mqtt){rej(new Error('no mqtt'));return}
       let settled=false;
       NET_BROKERS.forEach((url,i)=>{
-        let cl; try{cl=window.mqtt.connect(url,{clientId:'ims_'+Math.random().toString(36).slice(2,12),clean:true,reconnectPeriod:3000,connectTimeout:8000,keepalive:30,timerVariant:window.NET_TIMER||'auto'})}catch(e){return}
+        let cl; try{const o={clientId:'ims_'+Math.random().toString(36).slice(2,12),clean:true,reconnectPeriod:3000,connectTimeout:8000,keepalive:30,timerVariant:window.NET_TIMER||'auto'};let u=url;const am=/^(wss?:\/\/)([^:@\/]+):([^@\/]*)@(.*)$/.exec(url);if(am){u=am[1]+am[4];o.username=decodeURIComponent(am[2]);o.password=decodeURIComponent(am[3])}cl=window.mqtt.connect(u,o)}catch(e){return}
         const cn={cl,url,up:false}; conns.push(cn);
-        cl.on('connect',()=>{cn.up=true;Object.values(rooms).forEach(r=>{if(r.topics)cl.subscribe(r.topics)});Object.keys(hosted).forEach(c=>pushState(c));Object.keys(pend).forEach(c=>resend(c));if(!settled){settled=true;res()}});
-        cl.on('close',()=>{cn.up=false});
+        cl.on('connect',()=>{cn.up=true;if(!upAt)upAt=Date.now();emit();Object.values(rooms).forEach(r=>{if(r.topics)cl.subscribe(r.topics)});Object.keys(hosted).forEach(c=>pushState(c));Object.keys(pend).forEach(c=>resend(c));if(!settled){settled=true;res()}});
+        cl.on('close',()=>{if(cn.up){cn.up=false;emit()}});
         cl.on('error',e=>console.warn('relay',url,e&&e.message));
         cl.on('message',(t,p)=>onMsg(t,p));
       });
@@ -349,6 +351,7 @@ function makeNetStore(myId){
   }
   function pub(t,s,retain){conns.forEach(cn=>{if(cn.up)try{cn.cl.publish(t,s,{qos:0,retain:!!retain})}catch(e){}})}
   const byTopic={};
+  let upAt=0,startAt=0;
   async function ensure(c){
     if(rooms[c])return rooms[c].ready;
     const r=rooms[c]={};
@@ -427,6 +430,7 @@ function makeNetStore(myId){
   return {
     kind:'net',
     start,
+    relays(){return {up:conns.filter(x=>x.up).length,total:conns.length,age:startAt?Date.now()-startAt:0,everUp:!!upAt}},
     status(c){if(hosted[c])return {host:true};const m=mirror[c];return {host:false,got:!!(m&&m.got),hostAge:m&&m.hat?Date.now()-m.hat:null,pending:(pend[c]||[]).length}},
     get: async p=>{const c=codeOf(p);if(!c){const all=ls.get('netpriv',{});return all[p]?clone(all[p]):null}await waitRoom(c,7000);const d=view(c);return d&&d[p]?clone(d[p]):null},
     set:(p,d)=>write('set',p,d),
@@ -439,7 +443,7 @@ function makeNetStore(myId){
       const c=codeOf(p);
       const f=()=>{const d=c?view(c):null;const got=!!(c&&(hosted[c]||(mirror[c]&&mirror[c].got)));cb(d&&d[p]?clone(d[p]):null,{fromCache:!got})};
       subs.add(f); setTimeout(f,0);
-      if(c){ensure(c).catch(e=>er&&er(e));setTimeout(()=>{if(!hosted[c]&&!(mirror[c]&&mirror[c].got)){mirror[c]={v:0,data:{},at:Date.now(),got:true,gone:true};emit()}},9000)}
+      if(c){ensure(c).then(()=>{const t0=Date.now();const iv=setInterval(()=>{if(hosted[c]||(mirror[c]&&mirror[c].got)){clearInterval(iv);return}if(upAt&&Date.now()-Math.max(upAt,t0)>12000){clearInterval(iv);mirror[c]={v:0,data:{},at:Date.now(),got:true,gone:true};emit()}else if(!upAt&&Date.now()-t0>60000)clearInterval(iv)},500)}).catch(e=>er&&er(e))}
       return()=>subs.delete(f);
     },
     subCol:(col,cb,er)=>{
@@ -452,6 +456,13 @@ function makeNetStore(myId){
 }
 function netId(){let id=ls.get('netid',null);if(!id){const a=new Uint8Array(12);crypto.getRandomValues(a);id='n'+Array.from(a).map(b=>b.toString(36).padStart(2,'0')).join('').slice(0,20);ls.set('netid',id)}return id}
 function loadScript(src){return new Promise((res,rej)=>{const s=document.createElement('script');s.src=src;s.onload=res;s.onerror=rej;document.head.appendChild(s)})}
+function modernJs(){try{new Function('class A{#x=1;m(){return this.#x}}');return true}catch(e){return false}}
+async function loadMqtt(){
+  if(window.mqtt&&window.mqtt.connect)return;
+  const list=(modernJs()?['mqtt.min.js']:[]).concat(['mqtt-legacy.min.js','https://cdn.jsdelivr.net/npm/mqtt@4.3.8/dist/mqtt.min.js']);
+  for(const src of list){try{window.mqtt=undefined;await loadScript(src);if(window.mqtt&&window.mqtt.connect)return}catch(e){console.warn('load',src)}}
+  throw new Error('net unavailable');
+}
 let wakeL=null;
 async function keepAwake(){try{if(navigator.wakeLock&&!wakeL&&document.visibilityState==='visible'){wakeL=await navigator.wakeLock.request('screen');wakeL.addEventListener('release',()=>{wakeL=null})}}catch(e){}}
 document.addEventListener('visibilitychange',()=>{if(document.visibilityState==='visible'&&S.db&&S.db.kind==='net'&&S.view==='room'&&isHost())keepAwake()});
@@ -483,7 +494,7 @@ function fmtScore(kind,v){
   return (v/1000).toFixed(1)+'초';
 }
 function cardSnippet(c){c=c||{};return [c.age&&c.age+'세',c.job,c.area].filter(Boolean).map(esc).join(' · ')}
-function roomLink(){const base=S.db&&S.db.kind==='net'?location.origin+location.pathname:APP_URL;return base?base+'#r-'+S.code:''}
+function roomLink(){if(S.db&&S.db.kind==='net')return location.origin+location.pathname+'?r='+S.code;return APP_URL?APP_URL+'#r-'+S.code:''}
 
 let toastT;
 function toast(m){const t=$('#toast');t.textContent=m;t.classList.add('on');clearTimeout(toastT);toastT=setTimeout(()=>t.classList.remove('on'),2600)}
@@ -511,7 +522,7 @@ function render(force){
   }
   S.dirty=false;
   const app=$('#app');
-  app.innerHTML = S.view==='create'?vCreate():S.view==='join'?vJoin():S.view==='card'?vCard():S.view==='room'?vRoom():vHome();
+  app.innerHTML = S.view==='create'?vCreate():S.view==='join'?vJoin():S.view==='card'?vCard():S.view==='room'?vRoom():S.view==='joining'?vJoining():S.view==='joinfail'?vJoinFail():vHome();
   drawQR(); tickClock();
 }
 document.addEventListener('focusout',()=>setTimeout(()=>{if(S.dirty&&!typing())render()},0));
@@ -590,12 +601,16 @@ function vCreate(){
 }
 function updSum(){const d=readDraft();if(d&&$('#sum'))$('#sum').textContent='총 '+d.stages.reduce((a,s)=>a+s.min,0)+'분'}
 
+function vJoining(){return `<main class="wrap"><div class="box" style="margin-top:24px"><h2>방 ${esc(S.code||'')}에 들어가는 중이에요</h2><p>잠시만 기다려 주세요.</p></div></main>`}
+function vJoinFail(){return `<main class="wrap"><div class="box" style="margin-top:24px"><h2>방 ${esc(S.failCode||'')}에 들어가지 못했어요</h2><p>이 브라우저에서 여러 폰 모드를 켜지 못했어요. 인터넷 연결을 확인하고 다시 시도해 주세요. 그래도 안 되면 이 주소를 크롬이나 삼성 인터넷, 사파리에서 열어 주세요.</p><button class="big" data-act="retry">다시 시도</button><button class="big ghost" data-act="home">처음으로</button></div></main>`}
+function relayLine(){if(!(S.db&&S.db.kind==='net'&&S.db.relays))return '';const r=S.db.relays();if(r.up>0)return `<p class="note" id="relay">중계 서버 ${r.up}/${r.total}곳에 연결됨</p>`;return r.age<10000?'<p class="note" id="relay">중계 서버에 연결하는 중…</p>':'<p class="warn" id="relay">중계 서버에 연결하지 못해서 참가자가 들어올 수 없어요. 와이파이를 끄고 모바일 데이터로 바꿔 보세요.</p>'}
+function relayHelp(){if(!(S.db&&S.db.kind==='net'&&S.db.relays))return '';const r=S.db.relays();if(r.up>0||r.age<10000)return '';return '<p class="warn">중계 서버에 연결하지 못했어요. 지금 쓰는 와이파이가 막고 있을 수 있어요. 와이파이를 끄고 모바일 데이터로 바꾼 뒤 다시 시도해 주세요.</p>'}
 function vJoin(){
   return `
 <main class="wrap">
   <div class="row" style="margin-top:16px"><button class="ghost" style="flex:none" data-act="home">← 처음으로</button></div>
   <h1>방 코드로 입장</h1>
-  <label>방 코드 4자리<input id="jcode" maxlength="4" autocapitalize="characters" autocomplete="off" placeholder="예: K7QP" style="font-size:28px;letter-spacing:6px;text-transform:uppercase"></label>
+  <label>방 코드<input id="jcode" maxlength="6" autocapitalize="characters" autocomplete="off" placeholder="${S.db&&S.db.kind==='net'?'예: K7QP2A':'예: K7QP'}" value="${esc(S.failCode||'')}" style="font-size:28px;letter-spacing:6px;text-transform:uppercase"></label>
   <button class="big" data-act="joingo">입장</button>
 </main>`;
 }
@@ -614,8 +629,8 @@ function vCard(){
 }
 
 function vRoom(){
-  if(!S.roomLoaded) return `<main class="wrap"><div class="box" style="margin-top:24px"><h2>방에 들어가는 중이에요</h2>${S.slow?'<p>연결이 늦어지고 있어요. 인터넷 연결을 확인해 주세요.</p>':''}<button class="ghost" data-act="home">처음으로</button></div></main>`;
-  if(!S.room) return `<main class="wrap"><div class="box" style="margin-top:24px"><h2>방을 찾을 수 없어요</h2><p>방 코드 ${esc(S.code)}를 다시 확인해 주세요. 지워진 방일 수도 있어요.</p><button data-act="home">처음으로</button></div></main>`;
+  if(!S.roomLoaded) return `<main class="wrap"><div class="box" style="margin-top:24px"><h2>방에 들어가는 중이에요</h2>${relayHelp()||(S.slow?'<p>연결이 늦어지고 있어요. 인터넷 연결을 확인해 주세요.</p>':'')}${S.slow?'<button data-act="retry">다시 시도</button>':''}<button class="ghost" data-act="home">처음으로</button></div></main>`;
+  if(!S.room) return `<main class="wrap"><div class="box" style="margin-top:24px"><h2>방을 찾을 수 없어요</h2><p>방 코드 ${esc(S.code)}를 다시 확인해 주세요. 지워진 방일 수도 있어요.</p>${S.db&&S.db.kind==='net'?'<p class="note">진행자 폰에서 이 방 화면이 켜져 있어야 들어올 수 있어요. 진행자 폰 화면을 켠 뒤 다시 시도해 주세요.</p><button data-act="retry">다시 시도</button>':''}<button class="ghost" data-act="home">처음으로</button></div></main>`;
   const r=S.room, st=stage();
   const n=r.stages.length;
   const head=`
@@ -672,7 +687,7 @@ function pLobby(){
     <h2>입장을 기다리는 중</h2>
     ${S.mode==='db'?`<div class="bigcode">${esc(S.code)}</div><div id="qr" class="qr"></div>
     <p>참가자는 이 페이지를 열고 <b>방 코드로 입장</b>에 코드를 넣거나 QR을 찍어요.</p>
-    ${link?`<button class="ghost" data-act="copylink">입장 링크 복사</button>`:''}`:'<p>한 폰 모드예요. 아래에서 참가자 자리를 추가한 뒤, 위의 <b>지금 폰 주인</b>을 바꿔 가며 각자 고르면 돼요.</p>'}
+    ${link?`<button class="ghost" data-act="copylink">입장 링크 복사</button>`:''}${isHost()?relayLine():''}`:'<p>한 폰 모드예요. 아래에서 참가자 자리를 추가한 뒤, 위의 <b>지금 폰 주인</b>을 바꿔 가며 각자 고르면 돼요.</p>'}
     <p><b>${ps.length}명 입장</b> · 남 ${m} · 여 ${f}</p>
   </section>
   ${S.mode==='local'&&S.actor==='L-host'?`<section class="box"><h2>참가자 자리 추가</h2>${seatGrid('addlocal')}</section>`:`<section class="box"><h2>입장 현황</h2><p>${ps.map(p=>tag(p.uid)).join(' ')||'아직 없어요'}</p></section>`}
@@ -876,7 +891,7 @@ function pHost(){
   ${[1,2,3].map(l=>`<label>${l}단계 미션<input id="ms-${l}" maxlength="20" value="${esc(missionOf(l))}"></label>`).join('')}
   <button class="ghost" data-act="savems">미션 저장</button></section>
   <section class="box"><h2>슈퍼데이트권 직접 주기</h2><p class="note">게임 대신 현장에서 정했을 때 눌러서 주거나 뺄 수 있어요.</p><div class="chips">${players().map(p=>`<button class="${sw.includes(p.uid)?'on':''}" data-act="togglesw" data-u="${esc(p.uid)}">${esc(p.nick)}</button>`).join('')}</div></section>
-  ${S.mode==='db'?`<section class="box" style="text-align:center"><h2>입장 안내</h2><div class="bigcode">${esc(S.code)}</div><div id="qr" class="qr"></div>${roomLink()?'<button class="ghost" data-act="copylink">입장 링크 복사</button>':''}</section>`:''}
+  ${S.mode==='db'?`<section class="box" style="text-align:center"><h2>입장 안내</h2><div class="bigcode">${esc(S.code)}</div><div id="qr" class="qr"></div>${roomLink()?'<button class="ghost" data-act="copylink">입장 링크 복사</button>':''}${relayLine()}</section>`:''}
   <section class="box"><h2>방 정리</h2><p>방 기록은 만든 날로부터 7일이 지나면, 진행자가 이 페이지를 열 때 자동으로 지워져요.</p><button class="danger" data-act="delroom">${S.confirmDel?'한 번 더 누르면 모두 지워져요':'이 방 기록 지금 지우기'}</button></section>`;
 }
 
@@ -1113,7 +1128,7 @@ function enterRoom(code){
   S.code=code; S.view='room'; S.tab='stage'; S.room=null; S.roomLoaded=false; S.slow=false; S.confirmDel=false; S.lastIdx=null;
   COLS.forEach(c=>S[c]={});
   ls.set('last_'+S.mode,code);
-  if(S.mode==='db'){try{history.replaceState(null,'','#r-'+code)}catch(e){}}
+  if(S.mode==='db'){try{history.replaceState(null,'',S.db&&S.db.kind==='net'?location.pathname+'?r='+code:'#r-'+code)}catch(e){}}
   const base='rooms/'+code, st=S.store;
   const t=setTimeout(()=>{if(!S.roomLoaded){S.slow=true;render()}},10000);
   const onErr=e=>{console.error(e);if(!S.roomLoaded){S.roomLoaded=true;S.room=null}render()};
@@ -1157,16 +1172,18 @@ async function savePrivate(){
 
 /* ---------- actions ---------- */
 const ACT = {
-  home(){leaveSubs();S.view='home';S.code=null;S.room=null;try{history.replaceState(null,'',location.pathname+location.search)}catch(e){}render(true)},
+  home(){leaveSubs();S.view='home';S.code=null;S.room=null;try{history.replaceState(null,'',S.db&&S.db.kind==='net'?location.pathname:location.pathname+location.search)}catch(e){}render(true)},
   create(d){
     if(d.mode==='db'&&S.dbState!=='ok'){toast('아직 연결되지 않았어요.');return}
     setMode(d.mode); S.draft=newDraft(); S.view='create'; render(true);
   },
-  join(){setMode('db');S.view='join';render(true);setTimeout(()=>{const i=$('#jcode');i&&i.focus()},50)},
+  retry(){const c=S.failCode||S.code;try{location.replace(location.origin+location.pathname+(c?'?r='+c:''))}catch(e){location.reload()}},
+  join(){if(S.db&&S.db.kind==='net')S.failCode=S.failCode||null;setMode('db');S.view='join';render(true);setTimeout(()=>{const i=$('#jcode');i&&i.focus()},50)},
   async joingo(){
     const c=($('#jcode').value||'').trim().toUpperCase();
     if(!/^[A-Z0-9]{4,6}$/.test(c)){toast('방 코드를 정확히 넣어 주세요.');return}
-    setMode('db'); enterRoom(c);
+    if(S.dbState!=='ok'){if(S.dbState==='none'){S.failCode=c;S.view='joinfail';render(true)}else{S.pendingCode=c;S.code=c;S.view='joining';render(true)}return}
+    S.failCode=null; setMode('db'); enterRoom(c);
   },
   resume(d){
     if(d.mode==='db'&&S.dbState!=='ok'){toast('아직 연결되지 않았어요.');return}
@@ -1327,8 +1344,8 @@ async function initDb(){
 }
 async function initNet(){
   try{
-    if(!window.mqtt)await loadScript('mqtt.min.js');
-    if(!window.mqtt||!window.crypto||!crypto.subtle)throw new Error('net unavailable');
+    if(!window.crypto||!crypto.subtle)throw new Error('no crypto');
+    await loadMqtt();
     const id=netId();
     S.db=makeNetStore(id); S.user=null; S.rawId=null; S.uidDb=id; S.canWrite=null; S.dbState='ok';
     if(S.mode==='db'||!S.mode)S.me=S.mode==='db'?S.uidDb:S.me;
@@ -1336,7 +1353,7 @@ async function initNet(){
     loadMyRooms().then(()=>S.myRooms.forEach(r=>{if(Date.now()-(r.createdAt||0)<2*DAY)S.db.get('rooms/'+r.code).catch(()=>{})}));
     if(S.pendingCode){const c=S.pendingCode;S.pendingCode=null;setMode('db');enterRoom(c);return}
     render();
-  }catch(e){console.warn(e);S.dbState='none';render()}
+  }catch(e){console.warn(e);S.dbState='none';if(S.pendingCode||S.view==='joining'){S.failCode=S.pendingCode||S.code;S.pendingCode=null;S.view='joinfail'}render(true)}
 }
 async function loadPrivate(){
   try{
@@ -1358,8 +1375,9 @@ async function loadMyRooms(){
 function boot(d){
   d=d||{};
   S.local=makeLocalStore();
-  const m=/^#r-([A-Za-z0-9]{4,6})$/.exec(location.hash||'');
-  if(m)S.pendingCode=m[1].toUpperCase();
+  let qr=null;try{qr=new URLSearchParams(location.search).get('r')}catch(e){}
+  const m=/^#r-([A-Za-z0-9]{4,6})$/.exec(location.hash||'')||(qr&&/^[A-Za-z0-9]{4,6}$/.test(qr)?[0,qr]:null);
+  if(m){S.pendingCode=m[1].toUpperCase();if(!(window.claude&&window.claude.use)){S.code=S.pendingCode;S.view='joining'}}
   else if(d.mode==='db'&&d.code)S.pendingCode=d.code;
   if(d.actor)S.actor=d.actor;
   if(d.mode==='local'&&d.code&&!m){setMode('local');enterRoom(d.code);if(d.tab)S.tab=d.tab}

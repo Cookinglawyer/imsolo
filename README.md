@@ -18,4 +18,6 @@
   - 진행자 폰은 모임 내내 이 페이지를 열어 두어야 해요. 잠시 꺼져도 다시 열면 그동안 보낸 선택이 전달돼요. 방 기록은 진행자 폰에만 저장돼요.
 - **Claude 페이지판:** Claude 저장소를 써요. 참가자는 Claude에 로그인하고, 페이지 주인이 공유 메뉴에서 편집자로 초대해야 해요.
 
-`index.html` 하나와 중계 연결용 `mqtt.min.js`([MQTT.js](https://github.com/mqttjs/MQTT.js) 5.18.0, MIT 라이선스)로 되어 있어서 별도 빌드가 필요 없어요.
+`index.html` 하나와 중계 연결용 `mqtt.min.js`([MQTT.js](https://github.com/mqttjs/MQTT.js) 5.18.0, MIT 라이선스), 오래된 브라우저용 `mqtt-legacy.min.js`(MQTT.js 4.3.8, MIT 라이선스)로 되어 있어서 별도 빌드가 필요 없어요.
+
+입장 링크와 QR은 `https://cookinglawyer.github.io/imsolo/?r=방코드` 형식이에요. 방 코드는 6자리이고, 처음 화면의 **방 코드로 입장**에 직접 넣어도 돼요.
