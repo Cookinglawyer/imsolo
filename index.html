@@ -430,7 +430,7 @@ function makeNetStore(myId){
   return {
     kind:'net',
     start,
-    relays(){return {up:conns.filter(x=>x.up).length,total:conns.length,age:startAt?Date.now()-startAt:0,everUp:!!upAt}},
+    relays(){return {up:conns.filter(x=>x.up).length,total:conns.length,age:startAt?Date.now()-startAt:0,everUp:!!upAt,names:conns.filter(x=>x.up).map(x=>x.url.replace(/^wss?:\/\/([^@\/]*@)?/,'').split(/[:\/]/)[0])}},
     status(c){if(hosted[c])return {host:true};const m=mirror[c];return {host:false,got:!!(m&&m.got),hostAge:m&&m.hat?Date.now()-m.hat:null,pending:(pend[c]||[]).length}},
     get: async p=>{const c=codeOf(p);if(!c){const all=ls.get('netpriv',{});return all[p]?clone(all[p]):null}await waitRoom(c,7000);const d=view(c);return d&&d[p]?clone(d[p]):null},
     set:(p,d)=>write('set',p,d),
@@ -603,7 +603,7 @@ function updSum(){const d=readDraft();if(d&&$('#sum'))$('#sum').textContent='총
 
 function vJoining(){return `<main class="wrap"><div class="box" style="margin-top:24px"><h2>방 ${esc(S.code||'')}에 들어가는 중이에요</h2><p>잠시만 기다려 주세요.</p></div></main>`}
 function vJoinFail(){return `<main class="wrap"><div class="box" style="margin-top:24px"><h2>방 ${esc(S.failCode||'')}에 들어가지 못했어요</h2><p>이 브라우저에서 여러 폰 모드를 켜지 못했어요. 인터넷 연결을 확인하고 다시 시도해 주세요. 그래도 안 되면 이 주소를 크롬이나 삼성 인터넷, 사파리에서 열어 주세요.</p><button class="big" data-act="retry">다시 시도</button><button class="big ghost" data-act="home">처음으로</button></div></main>`}
-function relayLine(){if(!(S.db&&S.db.kind==='net'&&S.db.relays))return '';const r=S.db.relays();if(r.up>0)return `<p class="note" id="relay">중계 서버 ${r.up}/${r.total}곳에 연결됨</p>`;return r.age<10000?'<p class="note" id="relay">중계 서버에 연결하는 중…</p>':'<p class="warn" id="relay">중계 서버에 연결하지 못해서 참가자가 들어올 수 없어요. 와이파이를 끄고 모바일 데이터로 바꿔 보세요.</p>'}
+function relayLine(){if(!(S.db&&S.db.kind==='net'&&S.db.relays))return '';const r=S.db.relays();if(r.up>0)return `<p class="note" id="relay">중계 서버 ${r.up}/${r.total}곳에 연결됨${S.debug?' ('+r.names.join(', ')+')':''}</p>`;return r.age<10000?'<p class="note" id="relay">중계 서버에 연결하는 중…</p>':'<p class="warn" id="relay">중계 서버에 연결하지 못해서 참가자가 들어올 수 없어요. 와이파이를 끄고 모바일 데이터로 바꿔 보세요.</p>'}
 function relayHelp(){if(!(S.db&&S.db.kind==='net'&&S.db.relays))return '';const r=S.db.relays();if(r.up>0||r.age<10000)return '';return '<p class="warn">중계 서버에 연결하지 못했어요. 지금 쓰는 와이파이가 막고 있을 수 있어요. 와이파이를 끄고 모바일 데이터로 바꾼 뒤 다시 시도해 주세요.</p>'}
 function vJoin(){
   return `
@@ -1375,7 +1375,7 @@ async function loadMyRooms(){
 function boot(d){
   d=d||{};
   S.local=makeLocalStore();
-  let qr=null;try{qr=new URLSearchParams(location.search).get('r')}catch(e){}
+  let qr=null;try{const sp=new URLSearchParams(location.search);qr=sp.get('r');S.debug=sp.has('debug')}catch(e){}
   const m=/^#r-([A-Za-z0-9]{4,6})$/.exec(location.hash||'')||(qr&&/^[A-Za-z0-9]{4,6}$/.test(qr)?[0,qr]:null);
   if(m){S.pendingCode=m[1].toUpperCase();if(!(window.claude&&window.claude.use)){S.code=S.pendingCode;S.view='joining'}}
   else if(d.mode==='db'&&d.code)S.pendingCode=d.code;
