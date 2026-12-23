@@ -564,7 +564,7 @@ function vHome(){
     : '<p class="note">여러 폰 모드를 불러오지 못했어요. 인터넷 연결을 확인하고 페이지를 다시 열어 주세요.</p>';
   const off = st==='ok'?'':' disabled';
   const lastDb=ls.get('last_db',null), lastL=ls.get('last_local',null);
-  const mine=S.myRooms.slice(0,5).map(r=>`<li><button class="soft" data-act="resume" data-mode="db" data-code="${esc(r.code)}">${esc(r.title||'모임')} · ${esc(r.code)}</button></li>`).join('');
+  const mine=S.myRooms.slice(0,5).map(r=>`<li><button class="soft" style="flex:1;text-align:left" data-act="resume" data-mode="db" data-code="${esc(r.code)}">${esc(r.title||'모임')} · ${esc(r.code)}</button><button class="danger" style="flex:none" data-act="delhome" data-code="${esc(r.code)}" aria-label="${esc(r.code)} 방 지우기">${S.confirmDelHome===r.code?'한 번 더 누르면 지워져요':'지우기'}</button></li>`).join('');
   return `
 <header class="hero"><div class="wrap">
   <h1>세상의 모든 모임</h1>
@@ -1259,6 +1259,17 @@ const ACT = {
     if(!/^[A-Z0-9]{4,6}$/.test(c)){toast('방 코드를 정확히 넣어 주세요.');return}
     if(S.dbState!=='ok'){if(S.dbState==='none'){S.failCode=c;S.view='joinfail';render(true)}else{S.pendingCode=c;S.code=c;S.view='joining';render(true)}return}
     S.failCode=null; setMode('db'); enterRoom(c);
+  },
+  async delhome(d){
+    if(S.dbState!=='ok'){toast('아직 연결되지 않았어요.');return}
+    const code=d.code;
+    if(S.confirmDelHome!==code){S.confirmDelHome=code;render(true);return}
+    S.confirmDelHome=null; toast('지우는 중이에요…');
+    try{await deleteRoomData(S.db,code)}catch(e){console.error(e);toast('지우지 못했어요. 잠시 뒤 다시 해 주세요.');return}
+    S.myRooms=S.myRooms.filter(r=>r.code!==code);
+    if(ls.get('last_db')===code)ls.set('last_db',null);
+    if(S.skip&&S.skip[code]){delete S.skip[code];ls.set('skipSeat',S.skip)}
+    render(true); toast('방 '+code+'를 지웠어요.');
   },
   resume(d){
     if(d.mode==='db'&&S.dbState!=='ok'){toast('아직 연결되지 않았어요.');return}
