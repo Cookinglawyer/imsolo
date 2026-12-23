@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>모임 소개팅</title>
+<title>세상의 모든 모임</title>
 <meta name="claude:search" content="한자리에 모인 사람들이 각자 휴대폰으로 같은 방에 들어와 정해진 시간표대로 진행하는 모임형 소개팅 진행 앱입니다. 닉네임 자리를 고르고 프로필 카드를 적은 뒤 첫인상 선택, 남자 선택, 여자 선택, 미니게임으로 데이트권 겨루기, 최종 선택 순서로 진행하고 결과를 공개합니다. 와인빛 띠와 이름표 스티커가 있는 모바일 화면이며, 로테이션 소개팅이나 파티 게임 진행판과 비슷합니다.">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
@@ -104,6 +104,22 @@ label.chk input{width:22px;min-height:22px;margin:0}
 .stl li span{flex:1}
 .stl input{width:84px;flex:none;text-align:right}
 .seg{display:flex;flex-wrap:wrap;gap:6px}
+.seg button.on{background:var(--band);color:#fff;border-color:var(--band)}
+.kinds{display:grid;grid-template-columns:1fr 1fr;gap:10px;margin-top:12px}
+button.kind{display:flex;flex-direction:column;align-items:flex-start;gap:4px;text-align:left;padding:18px 14px;min-height:92px;background:var(--card);color:var(--ink);border:2px solid var(--band)}
+button.kind b{font-size:18px}
+button.kind small{font-size:13px;color:var(--mute);font-weight:400}
+button.kind.off{border-color:var(--line);opacity:.6}
+.stepper{display:flex;align-items:center;gap:10px;margin:8px 0}
+.stepper span{flex:1;font-weight:700}
+.stepper button{flex:none;width:48px;font-size:22px;padding:6px 0}
+.stepper b{min-width:56px;text-align:center;font-size:18px}
+button.pick{display:block;width:100%;text-align:left;background:var(--card);color:var(--ink);border:2px solid var(--line);padding:14px;margin:12px 0}
+button.pick.on{border-color:var(--band)}
+button.pick b{font-size:18px}
+button.pick .tags{margin-top:10px;gap:6px}
+button.pick small{display:block;margin-top:8px;color:var(--mute);font-weight:400}
+button.pick:disabled{opacity:.6}
 .seg button{flex:1 1 30%}
 .jump{list-style:none;padding:0;display:grid;gap:6px}
 .jump button{width:100%;text-align:left;background:var(--card);color:var(--ink);border-color:var(--line);font-weight:500}
@@ -185,6 +201,18 @@ const MEN = ['광수','영수','영식','영철','상철','영호','경수'];
 const WOMEN = ['영자','순자','현숙','영숙','옥순','경희'];
 const SEATS = [...MEN.map((n,i)=>({id:'m'+(i+1),nick:n,g:'M'})),...WOMEN.map((n,i)=>({id:'f'+(i+1),nick:n,g:'F'}))];
 const SEAT = Object.fromEntries(SEATS.map(s=>[s.id,s]));
+const KINDS = [
+  {k:'reunion',n:'동문·동창회',d:'준비 중이에요'},
+  {k:'wedding',n:'결혼식',d:'준비 중이에요'},
+  {k:'golf',n:'골프 모임',d:'준비 중이에요'},
+  {k:'group',n:'단체미팅',d:'첫인상 선택부터 최종 선택까지',on:true},
+  {k:'small',n:'스몰 모임',d:'준비 중이에요'},
+  {k:'custom',n:'커스텀',d:'준비 중이에요'}];
+const MAXN = 10;
+function seatName(st,g,i){return st==='solo'?(g==='M'?MEN:WOMEN)[i]:(g==='M'?'남자 ':'여자 ')+(i+1)+'호'}
+function seatsFor(c){if(!c)return SEATS;const out=[];for(let i=0;i<c.m;i++)out.push({id:'m'+(i+1),nick:seatName(c.style,'M',i),g:'M'});for(let i=0;i<c.f;i++)out.push({id:'f'+(i+1),nick:seatName(c.style,'F',i),g:'F'});return out}
+function seatList(){return seatsFor(S.room&&S.room.seats)}
+function seatOf(id){return seatList().find(x=>x.id===id)}
 const BASE = [
   {key:'first',name:'첫인상 선택',type:'vote',who:'all',min:10,desc:'프로필 카드를 보고 첫눈에 마음이 가는 이성 한 명을 몰래 골라요.'},
   {key:'talk',name:'자유 대화',type:'talk',min:20,desc:'첫인상 결과를 보고 자유롭게 이야기 나눠요.'},
@@ -468,7 +496,7 @@ async function keepAwake(){try{if(navigator.wakeLock&&!wakeL&&document.visibilit
 document.addEventListener('visibilitychange',()=>{if(document.visibilityState==='visible'&&S.db&&S.db.kind==='net'&&S.view==='room'&&isHost())keepAwake()});
 
 /* ---------- helpers ---------- */
-const players = ()=>Object.values(S.players).filter(p=>p.seat&&SEAT[p.seat]).sort((a,b)=>SEATS.indexOf(SEAT[a.seat])-SEATS.indexOf(SEAT[b.seat]));
+const players = ()=>{const L=seatList().map(x=>x.id);return Object.values(S.players).filter(p=>p.seat&&L.includes(p.seat)).sort((a,b)=>L.indexOf(a.seat)-L.indexOf(b.seat))};
 const me = ()=>S.players[S.me];
 const isHost = ()=>S.mode==='local'?S.actor==='L-host':canControl();
 const canControl = ()=>S.mode==='local'||(!!S.room&&S.room.hostId===S.uidDb);
@@ -522,7 +550,7 @@ function render(force){
   }
   S.dirty=false;
   const app=$('#app');
-  app.innerHTML = S.view==='create'?vCreate():S.view==='join'?vJoin():S.view==='card'?vCard():S.view==='room'?vRoom():S.view==='joining'?vJoining():S.view==='joinfail'?vJoinFail():vHome();
+  app.innerHTML = S.view==='kind'?vKind():S.view==='setup'?vSetup():S.view==='naming'?vNaming():S.view==='create'?vCreate():S.view==='join'?vJoin():S.view==='card'?vCard():S.view==='room'?vRoom():S.view==='joining'?vJoining():S.view==='joinfail'?vJoinFail():vHome();
   drawQR(); tickClock();
 }
 document.addEventListener('focusout',()=>setTimeout(()=>{if(S.dirty&&!typing())render()},0));
@@ -539,31 +567,29 @@ function vHome(){
   const mine=S.myRooms.slice(0,5).map(r=>`<li><button class="soft" data-act="resume" data-mode="db" data-code="${esc(r.code)}">${esc(r.title||'모임')} · ${esc(r.code)}</button></li>`).join('');
   return `
 <header class="hero"><div class="wrap">
-  <h1>모임 소개팅</h1>
-  <p>한자리에 모인 사람들이 각자 휴대폰으로 같은 방에 들어와, 시간표대로 선택과 게임을 진행해요.</p>
-  <div class="tags">${SEATS.map(s=>`<span class="tag ${s.g}">${s.nick}</span>`).join('')}</div>
+  <h1>세상의 모든 모임</h1>
+  <p>동창회부터 단체미팅까지, 모인 사람들이 각자 폰으로 같은 방에 들어와 함께 진행해요.</p>
 </div></header>
 <main class="wrap">
   <section class="box">
-    <h2>여러 폰으로 진행</h2>
-    <p>진행자가 방을 만들고, 참가자는 각자 폰으로 방 코드나 QR로 들어와요.</p>
+    <button class="big" data-act="begin" data-mode="db"${off}>모임 시작</button>
+    <button class="big ghost" data-act="join"${off}>방 코드로 입장</button>
     ${line}
-    <div class="row"><button data-act="create" data-mode="db"${off}>방 만들기</button><button class="ghost" data-act="join"${off}>방 코드로 입장</button></div>
     ${lastDb&&st==='ok'?`<button class="soft big" data-act="resume" data-mode="db" data-code="${esc(lastDb)}">마지막 방 ${esc(lastDb)} 다시 들어가기</button>`:''}
     ${mine?`<h3>내가 만든 방</h3><ul class="stl">${mine}</ul>`:''}
   </section>
   <section class="box">
     <h2>폰 한 대로 체험</h2>
-    <p>참가자 계정 없이 이 폰 하나로 진행 순서를 미리 돌려 보거나, 폰을 돌려 가며 몰래 고를 때 써요.</p>
-    <div class="row"><button class="ghost" data-act="create" data-mode="local">한 폰 모드로 방 만들기</button></div>
+    <p>이 폰 하나로 진행 순서를 미리 돌려 보거나, 폰을 돌려 가며 몰래 고를 때 써요.</p>
+    <div class="row"><button class="ghost" data-act="begin" data-mode="local">한 폰 모드로 시작</button></div>
     ${lastL?`<button class="soft big" data-act="resume" data-mode="local" data-code="${esc(lastL)}">한 폰 방 ${esc(lastL)} 이어서 하기</button>`:''}
   </section>
   <section class="box">
     <h2>이렇게 진행돼요</h2>
     <ol class="how">
-      <li>진행자가 2시간, 2시간 30분, 3시간 중 시간표를 골라 방을 만들어요.</li>
-      <li>참가자는 남자 ${MEN.length}명, 여자 ${WOMEN.length}명의 닉네임 중 하나를 고르고 프로필 카드를 적어요.</li>
-      <li>${BASE.filter(s=>s.type!=='talk'&&s.type!=='end').map(s=>esc(s.name)).join(', ')} 순서로 시간이 되면 알아서 넘어가요.</li>
+      <li>진행자가 <b>모임 시작</b>을 누르고 모임 종류를 골라요.</li>
+      <li>인원과 이름 방식, 시간표를 정하면 방 코드와 QR이 나와요.</li>
+      <li>참가자는 QR을 찍거나 방 코드를 넣어 각자 폰으로 들어와요.</li>
     </ol>
   </section>
 </main>`;
@@ -577,14 +603,51 @@ function readDraft(){
   d.resultMode=$('#rmode').value; d.auto=$('#auto').checked; d.autoEvent=$('#autoev').checked;
   return d;
 }
+function back(act,label){return `<div class="row" style="margin-top:16px"><button class="ghost" style="flex:none" data-act="${act}">← ${label}</button></div>`}
+function vKind(){
+  return `<main class="wrap">${back('home','처음으로')}
+  <h1>어떤 모임인가요?</h1>
+  ${S.mode==='local'?'<p class="badge">한 폰 모드</p>':''}
+  <div class="kinds">${KINDS.map(k=>`<button class="kind${k.on?'':' off'}" data-act="pickkind" data-k="${k.k}"><b>${k.n}</b><small>${k.d}</small></button>`).join('')}</div>
+</main>`;
+}
+function stepper(id,label,v,min,max){return `<div class="stepper"><span>${label}</span><button class="soft" data-act="cnt" data-id="${id}" data-d="-1"${v<=min?' disabled':''} aria-label="${label} 줄이기">−</button><b id="cnt-${id}">${v}명</b><button class="soft" data-act="cnt" data-id="${id}" data-d="1"${v>=max?' disabled':''} aria-label="${label} 늘리기">+</button></div>`}
+function vSetup(){
+  const c=S.cfg;
+  return `<main class="wrap">${back('backkind','모임 종류')}
+  <h1>단체미팅 인원</h1>
+  <h3>진행자</h3>
+  <div class="seg">
+    <button class="${c.host==='only'?'on':'soft'}" data-act="hostmode" data-v="only">진행만 해요</button>
+    <button class="${c.host==='play'?'on':'soft'}" data-act="hostmode" data-v="play">진행하면서 참가도 해요</button>
+  </div>
+  <p class="note">${c.host==='only'?'진행자는 자리를 차지하지 않고 진행만 맡아요.':'진행자도 아래 인원 안에서 자리를 하나 골라 함께 참가해요.'}</p>
+  <h3>참가자</h3>
+  ${stepper('m','남자',c.m,1,MAXN)}
+  ${stepper('f','여자',c.f,1,MAXN)}
+  <p><b>참가자 모두 ${c.m+c.f}명</b></p>
+  <button class="big" data-act="tonaming">다음</button>
+</main>`;
+}
+function vNaming(){
+  const c=S.cfg, soloOk=c.m<=MEN.length&&c.f<=WOMEN.length;
+  const prev=st=>seatsFor({m:c.m,f:c.f,style:st}).map(x=>`<span class="tag ${x.g}">${esc(x.nick)}</span>`).join('');
+  return `<main class="wrap">${back('backsetup','인원')}
+  <h1>참가자 이름 방식</h1>
+  <p>남자 ${c.m}명, 여자 ${c.f}명이 이렇게 불려요. 하나를 골라 주세요.</p>
+  <button class="pick${c.style==='num'?' on':''}" data-act="pickstyle" data-v="num"><b>번호 스타일</b><span class="tags">${prev('num')}</span></button>
+  <button class="pick${c.style==='solo'?' on':''}" data-act="pickstyle" data-v="solo"${soloOk?'':' disabled'}><b>닉네임 스타일</b><span class="tags">${soloOk?prev('solo'):''}</span>${soloOk?'':`<small>닉네임은 남자 ${MEN.length}명, 여자 ${WOMEN.length}명까지만 있어서 지금 인원에는 쓸 수 없어요.</small>`}</button>
+</main>`;
+}
 function vCreate(){
   const d=S.draft, tot=d.stages.reduce((a,s)=>a+s.min,0);
   const tp=S.tpls.map((t,i)=>`<button class="soft" data-act="tpl" data-i="${i}">${esc(t.name)}</button>`).join('');
   return `
 <main class="wrap">
-  <div class="row" style="margin-top:16px"><button class="ghost" style="flex:none" data-act="home">← 처음으로</button></div>
+  ${back('backnaming','이름 방식')}
   <h1>방 만들기</h1>
   ${S.mode==='local'?'<p class="badge">한 폰 모드</p>':''}
+  <p class="note">단체미팅 · 남자 ${S.cfg.m}명 · 여자 ${S.cfg.f}명 · ${S.cfg.style==='solo'?'닉네임 스타일':'번호 스타일'} · ${S.cfg.host==='only'?'진행자는 진행만':'진행자도 참가'}</p>
   <label>모임 이름<input id="ttl" maxlength="30" placeholder="예: 12월 와인 모임" value="${esc(d.title)}"></label>
   <h3>진행 시간</h3>
   <div class="seg"><button class="soft" data-act="tpl" data-t="120">2시간</button><button class="soft" data-act="tpl" data-t="145">2시간 30분</button><button class="soft" data-act="tpl" data-t="180">3시간</button></div>
@@ -655,7 +718,7 @@ function seatGrid(act){
     const dis = act==='seat'&&taken;
     return `<button class="${s.g}${mine&&act==='seat'?' mine':''}" data-act="${act==='addlocal'&&o?'dellocal':act}" data-id="${s.id}"${dis?' disabled':''}>${s.nick}${lbl?`<small>${lbl}</small>`:''}</button>`;
   }).join('');
-  return `<h3>남자</h3><div class="seats">${g(SEATS.filter(s=>s.g==='M'))}</div><h3>여자</h3><div class="seats">${g(SEATS.filter(s=>s.g==='F'))}</div>`;
+  const L=seatList();return `<h3>남자</h3><div class="seats">${g(L.filter(s=>s.g==='M'))}</div><h3>여자</h3><div class="seats">${g(L.filter(s=>s.g==='F'))}</div>`;
 }
 function vSeat(){
   return `<section class="box"><h2>내 닉네임 고르기</h2><p>오늘 모임에서는 실명 대신 고른 닉네임으로 활동해요.</p>${seatGrid('seat')}
@@ -688,7 +751,7 @@ function pLobby(){
     ${S.mode==='db'?`<div class="bigcode">${esc(S.code)}</div><div id="qr" class="qr"></div>
     <p>참가자는 이 페이지를 열고 <b>방 코드로 입장</b>에 코드를 넣거나 QR을 찍어요.</p>
     ${link?`<button class="ghost" data-act="copylink">입장 링크 복사</button>`:''}${isHost()?relayLine():''}`:'<p>한 폰 모드예요. 아래에서 참가자 자리를 추가한 뒤, 위의 <b>지금 폰 주인</b>을 바꿔 가며 각자 고르면 돼요.</p>'}
-    <p><b>${ps.length}명 입장</b> · 남 ${m} · 여 ${f}</p>
+    <p><b>${ps.length}명 입장</b> · 남 ${m}/${seatList().filter(x=>x.g==='M').length} · 여 ${f}/${seatList().filter(x=>x.g==='F').length}</p>
   </section>
   ${S.mode==='local'&&S.actor==='L-host'?`<section class="box"><h2>참가자 자리 추가</h2>${seatGrid('addlocal')}</section>`:`<section class="box"><h2>입장 현황</h2><p>${ps.map(p=>tag(p.uid)).join(' ')||'아직 없어요'}</p></section>`}
   ${isHost()?`<button class="big" data-act="start"${ps.length<2?' disabled':''}>모임 시작</button>${ps.length<2?'<p class="note" style="text-align:center">두 명 이상 들어오면 시작할 수 있어요.</p>':''}`:'<p class="mute" style="text-align:center">진행자가 시작하면 첫 순서가 열려요.</p>'}`;
@@ -1173,6 +1236,18 @@ async function savePrivate(){
 /* ---------- actions ---------- */
 const ACT = {
   home(){leaveSubs();S.view='home';S.code=null;S.room=null;try{history.replaceState(null,'',S.db&&S.db.kind==='net'?location.pathname:location.pathname+location.search)}catch(e){}render(true)},
+  begin(d){
+    if(d.mode==='db'&&S.dbState!=='ok'){toast('아직 연결되지 않았어요.');return}
+    setMode(d.mode); S.cfg={kind:'group',m:4,f:4,host:'only',style:'solo'}; S.view='kind'; render(true); try{window.scrollTo(0,0)}catch(e){}
+  },
+  pickkind(d){const k=KINDS.find(x=>x.k===d.k);if(!k)return;if(!k.on){toast(k.n+' 모임은 아직 준비 중이에요. 지금은 단체미팅을 열 수 있어요.');return}S.cfg.kind=k.k;S.view='setup';render(true)},
+  backkind(){S.view='kind';render(true)},
+  backsetup(){S.view='setup';render(true)},
+  backnaming(){readDraft();S.view='naming';render(true)},
+  hostmode(d){S.cfg.host=d.v==='play'?'play':'only';render(true)},
+  cnt(d){const c=S.cfg;c[d.id]=Math.min(MAXN,Math.max(1,c[d.id]+(+d.d)));render(true)},
+  tonaming(){const c=S.cfg;if(c.style==='solo'&&!(c.m<=MEN.length&&c.f<=WOMEN.length))c.style='num';S.view='naming';render(true)},
+  pickstyle(d){const c=S.cfg;if(d.v==='solo'&&!(c.m<=MEN.length&&c.f<=WOMEN.length))return;c.style=d.v==='solo'?'solo':'num';if(!S.draft)S.draft=newDraft();S.view='create';render(true);try{window.scrollTo(0,0)}catch(e){}},
   create(d){
     if(d.mode==='db'&&S.dbState!=='ok'){toast('아직 연결되지 않았어요.');return}
     setMode(d.mode); S.draft=newDraft(); S.view='create'; render(true);
@@ -1210,8 +1285,10 @@ const ACT = {
       for(let i=0;i<5&&S.store.kind!=='net'&&await S.store.get('rooms/'+code);i++)code=genCode();
       const now=Date.now();
       if(S.mode==='local'){S.actor='L-host';S.me='L-host'}
-      await S.store.set('rooms/'+code,{code,title:d.title||'오늘의 모임',hostId:S.mode==='db'?S.uidDb:'L-host',mode:S.mode,createdAt:now,deleteAfter:now+7*DAY,resultMode:d.resultMode,auto:d.auto,autoEvent:d.autoEvent,missions:Object.assign({},MISSIONS),event:null,evHist:[],evDone:{},stages:d.stages,status:'lobby',idx:-1,endsAt:0,remain:0,revealed:{},game:null,superWinners:[]});
+      await S.store.set('rooms/'+code,{code,title:d.title||'오늘의 모임',hostId:S.mode==='db'?S.uidDb:'L-host',mode:S.mode,createdAt:now,deleteAfter:now+7*DAY,resultMode:d.resultMode,auto:d.auto,autoEvent:d.autoEvent,missions:Object.assign({},MISSIONS),kind:(S.cfg&&S.cfg.kind)||'group',seats:S.cfg?{m:S.cfg.m,f:S.cfg.f,style:S.cfg.style}:null,hostPlays:!!(S.cfg&&S.cfg.host==='play'),event:null,evHist:[],evDone:{},stages:d.stages,status:'lobby',idx:-1,endsAt:0,remain:0,revealed:{},game:null,superWinners:[]});
       if(S.mode==='db')S.myRooms=[{code,title:d.title,createdAt:now},...S.myRooms];
+      if(S.mode==='db'&&S.cfg&&S.cfg.host==='only'){S.skip[code]=1;ls.set('skipSeat',S.skip)}
+      S.draft=null;
       enterRoom(code);
     }catch(e){btn.disabled=false;fail(e)}
   },
@@ -1220,7 +1297,7 @@ const ACT = {
     const ok=await S.store.claim(path('seats',id),uid);
     if(!ok){toast('방금 다른 분이 고른 닉네임이에요.');return}
     if(cur&&cur.seat&&cur.seat!==id)await S.store.del(path('seats',cur.seat));
-    const s=SEAT[id];
+    const s=seatOf(id); if(!s)return;
     const card=cur&&cur.card&&Object.keys(cur.card).length?cur.card:S.card;
     await S.store.set(path('players',uid),{uid,seat:id,nick:s.nick,g:s.g,card:card||{},at:Date.now()});
     const has=card&&Object.values(card).some(Boolean);
@@ -1234,7 +1311,7 @@ const ACT = {
     await S.store.del(path('players',S.me));
   },
   async addlocal(d){
-    const s=SEAT[d.id], uid='L-'+d.id;
+    const s=seatOf(d.id), uid='L-'+d.id; if(!s)return;
     await S.store.set(path('seats',d.id),{uid});
     await S.store.set(path('players',uid),{uid,seat:d.id,nick:s.nick,g:s.g,card:{},at:Date.now()});
   },
