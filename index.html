@@ -114,12 +114,12 @@ button.kind.off{border-color:var(--line);opacity:.6}
 .stepper span{flex:1;font-weight:700}
 .stepper button{flex:none;width:48px;font-size:22px;padding:6px 0}
 .stepper b{min-width:56px;text-align:center;font-size:18px}
-button.pick{display:block;width:100%;text-align:left;background:var(--card);color:var(--ink);border:2px solid var(--line);padding:14px;margin:12px 0}
-button.pick.on{border-color:var(--band)}
-button.pick b{font-size:18px}
-button.pick .tags{margin-top:10px;gap:6px}
-button.pick small{display:block;margin-top:8px;color:var(--mute);font-weight:400}
-button.pick:disabled{opacity:.6}
+button.npick{display:block;width:100%;text-align:left;background:var(--card);color:var(--ink);border:2px solid var(--line);padding:14px;margin:12px 0}
+button.npick.on{border-color:var(--band);box-shadow:0 0 0 2px var(--band) inset}
+button.npick b{font-size:18px}
+button.npick .tags{margin-top:10px;gap:6px}
+button.npick small{display:block;margin-top:8px;color:var(--mute);font-weight:400}
+button.npick:disabled{opacity:.6}
 .seg button{flex:1 1 30%}
 .jump{list-style:none;padding:0;display:grid;gap:6px}
 .jump button{width:100%;text-align:left;background:var(--card);color:var(--ink);border-color:var(--line);font-weight:500}
@@ -635,8 +635,8 @@ function vNaming(){
   return `<main class="wrap">${back('backsetup','인원')}
   <h1>참가자 이름 방식</h1>
   <p>남자 ${c.m}명, 여자 ${c.f}명이 이렇게 불려요. 하나를 골라 주세요.</p>
-  <button class="pick${c.style==='num'?' on':''}" data-act="pickstyle" data-v="num"><b>번호 스타일</b><span class="tags">${prev('num')}</span></button>
-  <button class="pick${c.style==='solo'?' on':''}" data-act="pickstyle" data-v="solo"${soloOk?'':' disabled'}><b>닉네임 스타일</b><span class="tags">${soloOk?prev('solo'):''}</span>${soloOk?'':`<small>닉네임은 남자 ${MEN.length}명, 여자 ${WOMEN.length}명까지만 있어서 지금 인원에는 쓸 수 없어요.</small>`}</button>
+  <button class="npick${c.style==='num'?' on':''}" data-act="pickstyle" data-v="num"><b>번호 스타일</b><span class="tags">${prev('num')}</span></button>
+  <button class="npick${c.style==='solo'?' on':''}" data-act="pickstyle" data-v="solo"${soloOk?'':' disabled'}><b>닉네임 스타일</b><span class="tags">${soloOk?prev('solo'):''}</span>${soloOk?'':`<small>닉네임은 남자 ${MEN.length}명, 여자 ${WOMEN.length}명까지만 있어서 지금 인원에는 쓸 수 없어요.</small>`}</button>
 </main>`;
 }
 function vCreate(){
@@ -1238,7 +1238,7 @@ const ACT = {
   home(){leaveSubs();S.view='home';S.code=null;S.room=null;try{history.replaceState(null,'',S.db&&S.db.kind==='net'?location.pathname:location.pathname+location.search)}catch(e){}render(true)},
   begin(d){
     if(d.mode==='db'&&S.dbState!=='ok'){toast('아직 연결되지 않았어요.');return}
-    setMode(d.mode); S.cfg={kind:'group',m:4,f:4,host:'only',style:'solo'}; S.view='kind'; render(true); try{window.scrollTo(0,0)}catch(e){}
+    setMode(d.mode); S.cfg={kind:'group',m:4,f:4,host:'only',style:''}; S.view='kind'; render(true); try{window.scrollTo(0,0)}catch(e){}
   },
   pickkind(d){const k=KINDS.find(x=>x.k===d.k);if(!k)return;if(!k.on){toast(k.n+' 모임은 아직 준비 중이에요. 지금은 단체미팅을 열 수 있어요.');return}S.cfg.kind=k.k;S.view='setup';render(true)},
   backkind(){S.view='kind';render(true)},
