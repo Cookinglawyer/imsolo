@@ -286,7 +286,7 @@ function makeLocalStore(){
 }
 
 /* ---------- net store: several phones via public relay (used outside Claude) ---------- */
-const NET_BROKERS = window.NET_BROKERS || ['wss://broker.emqx.io:8084/mqtt','wss://broker.hivemq.com:8884/mqtt','wss://public:public@public.cloud.shiftr.io'];
+const NET_BROKERS = window.NET_BROKERS || ['wss://broker.emqx.io:8084/mqtt','wss://broker.hivemq.com:8884/mqtt','wss://public:public@public.cloud.shiftr.io','wss://mqtt.eclipseprojects.io/mqtt'];
 function b64e(u8){let s='';for(let i=0;i<u8.length;i+=0x8000)s+=String.fromCharCode.apply(null,u8.subarray(i,i+0x8000));return btoa(s)}
 function b64d(s){const b=atob(s),u=new Uint8Array(b.length);for(let i=0;i<b.length;i++)u[i]=b.charCodeAt(i);return u}
 function makeNetStore(myId){
